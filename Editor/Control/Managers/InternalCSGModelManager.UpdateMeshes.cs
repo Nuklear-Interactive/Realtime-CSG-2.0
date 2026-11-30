@@ -334,8 +334,17 @@ namespace RealtimeCSG
                 sharedMesh.uv = generatedMesh.uv0;
             }
 
+            int[] indices = generatedMesh.indices;
+
+            // the triangulation can output zero area "sliver" triangles (3 collinear vertices),
+            // PhysX gives those an arbitrary normal and they block movement from one side only (invisible one-way walls)
+            if(renderSurfaceType == RenderSurfaceType.Collider || renderSurfaceType == RenderSurfaceType.Trigger)
+            {
+                indices = RemoveDegenerateTriangles(generatedMesh.positions, indices);
+            }
+
             // fill the mesh with the given indices
-            sharedMesh.SetTriangles(generatedMesh.indices, 0, true);
+            sharedMesh.SetTriangles(indices, 0, true);
 
             UpdateMeshTime += EditorApplication.timeSinceStartup - startUpdateMeshTime;
 
@@ -345,6 +354,54 @@ namespace RealtimeCSG
             }
 
             return true;
+        }
+
+        // a triangle thinner than this (in units) has no surface
+        private const float DEGENERATE_TRIANGLE_THICKNESS = 0.001f;
+
+        private static int[] RemoveDegenerateTriangles(Vector3[] positions, int[] indices)
+        {
+            if(positions == null || indices == null)
+            {
+                return indices;
+            }
+
+            List<int> keptIndices = null;
+
+            for(int i = 0; i + 2 < indices.Length; i += 3)
+            {
+                Vector3 a = positions[indices[i]];
+                Vector3 b = positions[indices[i + 1]];
+                Vector3 c = positions[indices[i + 2]];
+
+                float longestEdge = Mathf.Max((b - a).magnitude, Mathf.Max((c - b).magnitude, (a - c).magnitude));
+                float doubleArea  = Vector3.Cross(b - a, c - a).magnitude;
+
+                // height of the triangle over its longest edge
+                bool isDegenerate = longestEdge <= 0 || (doubleArea / longestEdge) < DEGENERATE_TRIANGLE_THICKNESS;
+
+                if(isDegenerate && keptIndices == null)
+                {
+                    // first degenerate triangle found, copy everything before it
+                    keptIndices = new List<int>(indices.Length);
+
+                    for(int j = 0; j < i; j++)
+                    {
+                        keptIndices.Add(indices[j]);
+                    }
+                }
+
+                if(isDegenerate || keptIndices == null)
+                {
+                    continue;
+                }
+
+                keptIndices.Add(indices[i]);
+                keptIndices.Add(indices[i + 1]);
+                keptIndices.Add(indices[i + 2]);
+            }
+
+            return keptIndices == null ? indices : keptIndices.ToArray();
         }
 
         private static bool ValidateMesh(GeneratedMeshDescription meshDescription)
